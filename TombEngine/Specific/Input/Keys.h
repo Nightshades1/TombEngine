@@ -1,24 +1,36 @@
 #pragma once
 
+#include <string>
+#include <SDL3/SDL.h>
+
 // TODO: Refactor this entire system. Valid input "events" should be collected and
 // boilerplated to make hardware input to game input translation library-agnostic.
 // I already did this for another project using SDL, will be easy to adapt. -- Sezz 2025.05.03
 
 namespace TEN::Input
 {
-	constexpr auto KEYBOARD_KEY_COUNT	  = 256;
-	constexpr auto MOUSE_BUTTON_COUNT	  = 8;
-	constexpr auto MOUSE_AXIS_COUNT		  = 3;
-	constexpr auto GAMEPAD_BUTTON_COUNT	  = 16;
-	constexpr auto GAMEPAD_AXIS_COUNT	  = 6;
-	constexpr auto GAMEPAD_POV_AXIS_COUNT = 4;
-	
-	constexpr auto KEY_COUNT = KEYBOARD_KEY_COUNT +
-							   MOUSE_BUTTON_COUNT + (MOUSE_AXIS_COUNT * 2) +
-							   GAMEPAD_BUTTON_COUNT + (GAMEPAD_AXIS_COUNT * 2) + GAMEPAD_POV_AXIS_COUNT;
+	// In SDL3 la tastiera è indicizzata per scancode [0 .. SDL_SCANCODE_COUNT-1].
+	// Usiamo direttamente il valore fornito da SDL.
+	constexpr auto KEYBOARD_KEY_COUNT = SDL_SCANCODE_COUNT;
 
-	constexpr auto KEY_OFFSET_MOUSE	  = KEYBOARD_KEY_COUNT;
+	constexpr auto MOUSE_BUTTON_COUNT = 8;
+	constexpr auto MOUSE_AXIS_COUNT = 3;
+	constexpr auto GAMEPAD_BUTTON_COUNT = 16;
+	constexpr auto GAMEPAD_AXIS_COUNT = 6;
+	constexpr auto GAMEPAD_POV_AXIS_COUNT = 4;
+
+	// Key totale = tastiera + mouse (bottoni + assi*2) + gamepad (bottoni + assi*2 + POV)
+	constexpr auto KEY_COUNT =
+		KEYBOARD_KEY_COUNT +
+		MOUSE_BUTTON_COUNT + (MOUSE_AXIS_COUNT * 2) +
+		GAMEPAD_BUTTON_COUNT + (GAMEPAD_AXIS_COUNT * 2) + GAMEPAD_POV_AXIS_COUNT;
+
+	// Offset dove iniziano mouse e gamepad nella KeyMap
+	constexpr auto KEY_OFFSET_MOUSE = KEYBOARD_KEY_COUNT;
 	constexpr auto KEY_OFFSET_GAMEPAD = KEY_OFFSET_MOUSE + (MOUSE_BUTTON_COUNT + (MOUSE_AXIS_COUNT * 2));
+
+	// Costante per "nessun tasto assegnato" (equivalente del vecchio KC_UNASSIGNED).
+	constexpr int KEY_UNASSIGNED = SDL_SCANCODE_UNKNOWN;
 
 	// Mouse
 	// 8 buttons + (3 * 2) axes.
@@ -65,7 +77,7 @@ namespace TEN::Input
 		GK_BUTTON_14,
 		GK_BUTTON_15,
 		GK_BUTTON_16,
-		
+
 		// Axes
 		GK_AXIS_X_NEG,
 		GK_AXIS_X_POS,
@@ -106,7 +118,7 @@ namespace TEN::Input
 		XK_Y,
 		XK_LOGO,
 
-		// Axes
+		// Axes (mirror dei GK_AXIS_*)
 		XK_AXIS_X_POS = GK_AXIS_X_NEG,
 		XK_AXIS_X_NEG,
 		XK_AXIS_Y_POS,

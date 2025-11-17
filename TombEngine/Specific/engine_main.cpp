@@ -507,6 +507,8 @@ int main(int argc, char* argv[])
 		SDL_Event ev;
 		while (SDL_PollEvent(&ev))
 		{
+			TEN::Input::OnSDLEvent(ev);
+
 			switch (ev.type)
 			{
 			case SDL_EVENT_QUIT:

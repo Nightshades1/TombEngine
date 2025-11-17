@@ -1,6 +1,7 @@
 #include "framework.h"
 #include "Specific/Input/Input.h"
-
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_gamepad.h>
 #include "Game/camera.h"
 #include "Game/Gui.h"
 #include "Game/items.h"
@@ -36,36 +37,24 @@ namespace TEN::Input
 
 	bool InputLocked = false; // Disables control polling in case application is defocused.
 
-	// OIS interfaces
+	// SDL3 handles
+	static SDL_Gamepad* SdlGamepad = nullptr;
+	static bool         SdlHasRumble = false;
+	static int			SdlMouseWheelX = 0;
+	static int			SdlMouseWheelY = 0;
 
-	static OIS::InputManager*  OisInputManager = nullptr;
-	static OIS::Keyboard*	   OisKeyboard	   = nullptr;
-	static OIS::Mouse*		   OisMouse		   = nullptr;
-	static OIS::JoyStick*	   OisGamepad	   = nullptr;
-	static OIS::ForceFeedback* OisRumble	   = nullptr;
-	static OIS::Effect*		   OisEffect	   = nullptr;
-
-	void InitializeEffect()
+	void OnSDLEvent(const SDL_Event& e)
 	{
-		OisEffect = new OIS::Effect(OIS::Effect::ConstantForce, OIS::Effect::Constant);
-		OisEffect->direction = OIS::Effect::North;
-		OisEffect->trigger_button = 0;
-		OisEffect->trigger_interval = 0;
-		OisEffect->replay_length = OIS::Effect::OIS_INFINITE;
-		OisEffect->replay_delay = 0;
-		OisEffect->setNumAxes(1);
-
-		auto& pConstForce = *dynamic_cast<OIS::ConstantEffect*>(OisEffect->getForceEffect());
-		pConstForce.level = 0;
-		pConstForce.envelope.attackLength = 0;
-		pConstForce.envelope.attackLevel = 0;
-		pConstForce.envelope.fadeLength = 0;
-		pConstForce.envelope.fadeLevel = 0;
+		if (e.type == SDL_EVENT_MOUSE_WHEEL)
+		{
+			SdlMouseWheelX += e.wheel.x;
+			SdlMouseWheelY += e.wheel.y;
+		}
 	}
 
 	void InitializeInput()
 	{
-		TENLog("Initializing input system...", LogLevel::Info);
+		TENLog("Initializing input system (SDL)...", LogLevel::Info);
 
 		RumbleInfo = {};
 
@@ -88,100 +77,95 @@ namespace TEN::Input
 			AxisMap[axisID] = Vector2::Zero;
 		}
 
-		SDL_PropertiesID props = SDL_GetWindowProperties(g_Platform->GetSDL3Window());
-		HWND handle = (HWND)SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
-
-		try
+		// Assumo che SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS, ...) sia già stato fatto altrove.
+		// Qui attivo solo le parti per gamepad/joystick/haptics.
+		if (SDL_InitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC) == false)
 		{
-			// Use OIS::ParamList since default behaviour blocks WIN key and steals mouse.
-			auto paramList = OIS::ParamList{};
-			auto wnd = std::ostringstream{};
-			wnd << (size_t)handle;
-			paramList.insert(std::make_pair(std::string("WINDOW"), wnd.str()));
-			paramList.insert(std::make_pair(std::string("w32_keyboard"), std::string("DISCL_BACKGROUND")));
-			paramList.insert(std::make_pair(std::string("w32_keyboard"), std::string("DISCL_NONEXCLUSIVE")));
-			paramList.insert(std::make_pair(std::string("w32_mouse"), std::string("DISCL_BACKGROUND")));
-			paramList.insert(std::make_pair(std::string("w32_mouse"), std::string("DISCL_NONEXCLUSIVE")));
-
-			OisInputManager = OIS::InputManager::createInputSystem(paramList);
-			OisInputManager->enableAddOnFactory(OIS::InputManager::AddOn_All);
-
-			if (OisInputManager->getNumberOfDevices(OIS::OISKeyboard) == 0)
-			{
-				TENLog("Keyboard not found.", LogLevel::Warning);
-			}
-			else
-			{
-				OisKeyboard = (OIS::Keyboard*)OisInputManager->createInputObject(OIS::OISKeyboard, true);
-			}
-
-			if (OisInputManager->getNumberOfDevices(OIS::OISMouse) == 0)
-			{
-				TENLog("Mouse not found.", LogLevel::Warning);
-			}
-			else
-			{
-				OisMouse = (OIS::Mouse*)OisInputManager->createInputObject(OIS::OISMouse, true);
-			}
-		}
-		catch (OIS::Exception& ex)
-		{
-			TENLog("Exception occured during input system initialization: " + std::string(ex.eText), LogLevel::Error);
+			TENLog(
+				std::string("SDL_InitSubSystem for input failed: ") + SDL_GetError(),
+				LogLevel::Warning);
+			return;
 		}
 
-		int deviceCount = OisInputManager->getNumberOfDevices(OIS::OISJoyStick);
-		if (deviceCount > 0)
+		// Apri il primo gamepad disponibile (se presente).
+		int count = 0;
+		SDL_JoystickID* ids = SDL_GetGamepads(&count);
+		if (!ids || count == 0)
 		{
-			TENLog("Found " + std::to_string(deviceCount) + " connected game controller" + ((deviceCount > 1) ? "s." : "."), LogLevel::Info);
+			TENLog("No gamepads found.", LogLevel::Info);
+			if (ids)
+				SDL_free(ids);
+			return;
+		}
 
-			try
-			{
-				OisGamepad = (OIS::JoyStick*)OisInputManager->createInputObject(OIS::OISJoyStick, true);
-				TENLog("Using '" + OisGamepad->vendor() + "' device for input.", LogLevel::Info);
+		SdlGamepad = SDL_OpenGamepad(ids[0]);
+		if (!SdlGamepad)
+		{
+			TENLog(
+				std::string("Failed to open gamepad: ") + SDL_GetError(),
+				LogLevel::Warning);
+			SDL_free(ids);
+			return;
+		}
 
-				// Try to initialize vibration interface.
-				OisRumble = (OIS::ForceFeedback*)OisGamepad->queryInterface(OIS::Interface::ForceFeedback);
-				if (OisRumble != nullptr)
-				{
-					TENLog("Controller supports vibration.", LogLevel::Info);
-					InitializeEffect();
-				}
+		TENLog(
+			"Found " + std::to_string(count) + " connected game controller" + ((count > 1) ? "s." : "."),
+			LogLevel::Info);
 
-				// If controller is XInput and default bindings were successfully assigned, save configuration.
-				if (ApplyDefaultXInputBindings())
-				{
-					g_Configuration.EnableRumble = (OisRumble != nullptr);
-					g_Configuration.EnableThumbstickCamera = true;
-					SaveConfiguration();
-				}
-			}
-			catch (OIS::Exception& ex)
-			{
-				TENLog("Exception occured during game controller initialization: " + std::string(ex.eText), LogLevel::Error);
-			}
+		for (int i = 0; i < count; ++i)
+		{
+			const char* name = SDL_GetGamepadNameForID(ids[i]);
+			TENLog("Gamepad " + std::to_string(i) + ": '" + std::string(name ? name : "<unknown>") + "'",
+				LogLevel::Info);
+		}
+		SDL_free(ids);
+
+		const char* usedName = SDL_GetGamepadName(SdlGamepad);
+		TENLog("Using '" + std::string(usedName ? usedName : "<unknown>") + "' device for input.",
+			LogLevel::Info);
+
+		SDL_PropertiesID props = SDL_GetGamepadProperties(SdlGamepad);
+		if (props != 0)
+		{
+			bool hasRumble = SDL_GetBooleanProperty(
+				props,
+				SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN,
+				false);
+
+			SdlHasRumble = (hasRumble == true);
+		}
+
+		if (SdlHasRumble)
+		{
+			TENLog("Controller supports rumble.", LogLevel::Info);
+		}
+		else
+		{
+			TENLog("Controller does not report rumble capability.", LogLevel::Info);
+		}
+
+		// Se è un controller tipo Xbox, applichiamo i default XInput
+		if (ApplyDefaultXInputBindings())
+		{
+			g_Configuration.EnableRumble = SdlHasRumble;
+			g_Configuration.EnableThumbstickCamera = true;
+			SaveConfiguration();
 		}
 	}
 
 	void DeinitializeInput()
 	{
-		TENLog("Shutting down OIS...", LogLevel::Info);
+		TENLog("Shutting down SDL input...", LogLevel::Info);
 
-		if (OisKeyboard != nullptr)
-			OisInputManager->destroyInputObject(OisKeyboard);
-
-		if (OisMouse != nullptr)
-			OisInputManager->destroyInputObject(OisMouse);
-
-		if (OisGamepad != nullptr)
-			OisInputManager->destroyInputObject(OisGamepad);
-
-		if (OisEffect != nullptr)
+		if (SdlGamepad)
 		{
-			delete OisEffect;
-			OisEffect = nullptr;
+			SDL_CloseGamepad(SdlGamepad);
+			SdlGamepad = nullptr;
 		}
 
-		OIS::InputManager::destroyInputSystem(OisInputManager);
+		SdlHasRumble = false;
+		SdlMouseWheelX = 0;
+		SdlMouseWheelY = 0;
 	}
 
 	void SetInputLockState(bool locked)
@@ -244,14 +228,14 @@ namespace TEN::Input
 	{
 		switch (source)
 		{
-		case OIS::KC_LCONTROL:
-			return OIS::KC_RCONTROL;
+		case SDL_SCANCODE_LCTRL:
+			return SDL_SCANCODE_RCTRL;
 
-		case OIS::KC_LSHIFT:
-			return OIS::KC_RSHIFT;
+		case SDL_SCANCODE_LSHIFT:
+			return SDL_SCANCODE_RSHIFT;
 
-		case OIS::KC_LMENU:
-			return OIS::KC_RMENU;
+		case SDL_SCANCODE_LALT:
+			return SDL_SCANCODE_RALT;
 		}
 
 		return source;
@@ -304,246 +288,207 @@ namespace TEN::Input
 
 	static void ReadKeyboard()
 	{
-		if (InputLocked || OisKeyboard == nullptr)
+		if (InputLocked)
 			return;
 
-		try
+		int numKeys = 0;
+		const bool* state = SDL_GetKeyboardState(&numKeys);
+
+		for (int scancode = 0; scancode < numKeys; ++scancode)
 		{
-			OisKeyboard->capture();
+			if (!state[scancode])
+				continue;
 
-			// Poll keyboard keys.
-			for (int i = 0; i < KEYBOARD_KEY_COUNT; i++)
-			{
-				if (!OisKeyboard->isKeyDown((OIS::KeyCode)i))
-					continue;
+			int key = WrapSimilarKeys(scancode);
+			KeyMap[key] = 1.0f;
 
-				int key = WrapSimilarKeys(i);
-				KeyMap[key] = 1.0f;
-
-				// Interpret discrete directional keypresses as analog axis values.
-				SetDiscreteAxisValues(key);
-			}
-		}
-		catch (OIS::Exception& ex)
-		{
-			TENLog("Unable to poll keyboard input: " + std::string(ex.eText), LogLevel::Warning);
+			// Interpreta i tasti direzionali come assi discreti
+			SetDiscreteAxisValues(key);
 		}
 	}
 
+
 	static void ReadMouse()
 	{
-		if (InputLocked || OisMouse == nullptr)
+		if (InputLocked)
 			return;
 
-		try
+		// Stato assoluto (posizione + bottoni)
+		float mouseX = 0, mouseY = 0;
+		Uint32 buttons = SDL_GetMouseState(&mouseX, &mouseY);
+
+		for (int i = 0; i < MOUSE_BUTTON_COUNT; i++)
 		{
-			OisMouse->capture();
-			auto& state = OisMouse->getMouseState();
+			// Mappo: 0=Left,1=Right,2=Middle,3=X1,4=X2
+			Uint32 mask = SDL_BUTTON_MASK(i + 1);
+			KeyMap[KEY_OFFSET_MOUSE + i] = (buttons & mask) ? 1.0f : 0.0f;
+		}
 
-			// Update active area resolution.
-			auto screenRes = g_Renderer.GetScreenResolution();
-			state.width = screenRes.x;
-			state.height = screenRes.y;
+		// Movimento relativo (per gli assi)
+		float relX = 0, relY = 0;
+		SDL_GetRelativeMouseState(&relX, &relY);
 
-			// Poll mouse buttons.
-			for (int i = 0; i < MOUSE_BUTTON_COUNT; i++)
-				KeyMap[KEY_OFFSET_MOUSE + i] = state.buttonDown((OIS::MouseButtonID)i) ? 1.0f : 0.0f;
+		// "Z" (rotellina): accumulato via eventi SDL_EVENT_MOUSE_WHEEL
+		int relZ = SdlMouseWheelY;
+		SdlMouseWheelX = 0;
+		SdlMouseWheelY = 0;
 
-			// Register multiple directional keypresses mapped to mouse axes.
-			int baseIndex = KEY_OFFSET_MOUSE + MOUSE_BUTTON_COUNT;
-			for (int pass = 0; pass < (MOUSE_AXIS_COUNT * 2); pass++)
+		// Registra i tasti discreti per X-/X+, Y-/Y+, Z-/Z+
+		int baseIndex = KEY_OFFSET_MOUSE + MOUSE_BUTTON_COUNT;
+		for (int pass = 0; pass < (MOUSE_AXIS_COUNT * 2); pass++)
+		{
+			switch (pass)
 			{
-				switch (pass)
-				{
 				// Mouse X-
-				case 0:
-					if (state.X.rel >= 0)
-						continue;
-					break;
+			case 0:
+				if (relX >= 0)
+					continue;
+				break;
 
 				// Mouse X+
-				case 1:
-					if (state.X.rel <= 0)
-						continue;
-					break;
+			case 1:
+				if (relX <= 0)
+					continue;
+				break;
 
 				// Mouse Y-
-				case 2:
-					if (state.Y.rel >= 0)
-						continue;
-					break;
+			case 2:
+				if (relY >= 0)
+					continue;
+				break;
 
 				// Mouse Y+
-				case 3:
-					if (state.Y.rel <= 0)
-						continue;
-					break;
+			case 3:
+				if (relY <= 0)
+					continue;
+				break;
 
 				// Mouse Z-
-				case 4:
-					if (state.Z.rel >= 0)
-						continue;
-					break;
+			case 4:
+				if (relZ >= 0)
+					continue;
+				break;
 
 				// Mouse Z+
-				case 5:
-					if (state.Z.rel <= 0)
-						continue;
-					break;
-				}
-
-				KeyMap[baseIndex + pass] = 1.0f;
-
-				// Interpret discrete directional keypresses as mouse axis values.
-				SetDiscreteAxisValues(baseIndex + pass);
+			case 5:
+				if (relZ <= 0)
+					continue;
+				break;
 			}
 
-			// Normalize raw mouse axis values to range [-1.0f, 1.0f].
-			auto rawAxes = Vector2(state.X.rel, state.Y.rel);
-			auto normAxes = Vector2(
-				(((rawAxes.x - -DISPLAY_SPACE_RES.x) * 2.0f) / float(DISPLAY_SPACE_RES.x - -DISPLAY_SPACE_RES.x)) - 1.0f,
-				(((rawAxes.y - -DISPLAY_SPACE_RES.y) * 2.0f) / float(DISPLAY_SPACE_RES.y - -DISPLAY_SPACE_RES.y)) - 1.0f);
-
-			// Apply sensitivity.
-			float sensitivity = (g_Configuration.MouseSensitivity * 0.1f) + 0.4f;
-			normAxes *= sensitivity;
-
-			// Set mouse axis values.
-			AxisMap[AxisID::Mouse] = normAxes;
+			int keyID = baseIndex + pass;
+			KeyMap[keyID] = 1.0f;
+			SetDiscreteAxisValues(keyID);
 		}
-		catch (OIS::Exception& ex)
-		{
-			TENLog("Unable to poll mouse input: " + std::string(ex.eText), LogLevel::Warning);
-		}
+
+		// Normalizza come facevi con OIS
+		auto rawAxes = Vector2((float)relX, (float)relY);
+		auto normAxes = Vector2(
+			(((rawAxes.x - -DISPLAY_SPACE_RES.x) * 2.0f) / float(DISPLAY_SPACE_RES.x - -DISPLAY_SPACE_RES.x)) - 1.0f,
+			(((rawAxes.y - -DISPLAY_SPACE_RES.y) * 2.0f) / float(DISPLAY_SPACE_RES.y - -DISPLAY_SPACE_RES.y)) - 1.0f);
+
+		float sensitivity = (g_Configuration.MouseSensitivity * 0.1f) + 0.4f;
+		normAxes *= sensitivity;
+
+		AxisMap[AxisID::Mouse] = normAxes;
 	}
 	
 	static void ReadGamepad()
 	{
-		if (InputLocked || OisGamepad == nullptr)
+		if (InputLocked || !SdlGamepad)
 			return;
 
-		try
+		// Aggiorna lo stato interno dei joystick/gamepad (serve anche per il rumble)
+		SDL_UpdateJoysticks();
+
+		// Bottoni
+		for (int b = 0; b < GAMEPAD_BUTTON_COUNT; b++)
 		{
-			OisGamepad->capture();
-			const auto& state = OisGamepad->getJoyStickState();
+			auto sdlButton = static_cast<SDL_GamepadButton>(b);
+			bool pressed = SDL_GetGamepadButton(SdlGamepad, sdlButton) != 0;
+			KeyMap[KEY_OFFSET_GAMEPAD + b] = pressed ? 1.0f : 0.0f;
+		}
 
-			// Poll buttons.
-			for (int keyID = 0; keyID < state.mButtons.size(); keyID++)
-				KeyMap[KEY_OFFSET_GAMEPAD + keyID] = state.mButtons[keyID] ? 1.0f : 0.0f;
+		// Assi (stick + trigger)
+		for (int axis = 0; axis < GAMEPAD_AXIS_COUNT; axis++)
+		{
+			if (axis >= SDL_GAMEPAD_AXIS_COUNT)
+				break;
 
-			// Poll axes.
-			for (int axis = 0; axis < state.mAxes.size(); axis++)
+			Sint16 raw = SDL_GetGamepadAxis(SdlGamepad, static_cast<SDL_GamepadAxis>(axis));
+
+			if (std::abs(raw) < AXIS_DEADZONE)
+				continue;
+
+			float normalizedValue =
+				float(raw + (raw > 0 ? -AXIS_DEADZONE : AXIS_DEADZONE)) /
+				float(SHRT_MAX - AXIS_DEADZONE);
+
+			float scaledValue = (std::abs(normalizedValue) * AXIS_SCALE) + AXIS_OFFSET;
+
+			int negKeyID = (KEY_OFFSET_GAMEPAD + GAMEPAD_BUTTON_COUNT) + (axis * 2);
+			int posKeyID = negKeyID + 1;
+
+			KeyMap[negKeyID] = (normalizedValue > 0) ? std::abs(normalizedValue) : 0.0f;
+			KeyMap[posKeyID] = (normalizedValue < 0) ? std::abs(normalizedValue) : 0.0f;
+
+			int usedKeyID = (normalizedValue > 0) ? negKeyID : posKeyID;
+
+			if (g_Bindings.GetBoundKeyID(BindingProfileID::Custom, In::Forward) == usedKeyID)
 			{
-				// NOTE: Anything above 6 existing XBOX/PS controller axes not supported (2 sticks + 2 triggers).
-				if (axis >= GAMEPAD_AXIS_COUNT)
-					break;
-
-				// Filter out deadzone.
-				if (abs(state.mAxes[axis].abs) < AXIS_DEADZONE)
-					continue;
-
-				// Calculate raw normalized analog value (for camera).
-				float normalizedValue = float(state.mAxes[axis].abs + (state.mAxes[axis].abs > 0 ? -AXIS_DEADZONE : AXIS_DEADZONE)) /
-					float(SHRT_MAX - AXIS_DEADZONE);
-
-				// Calculate scaled analog value for movement.
-				// NOTE: [0.2f, 1.7f] range gives most organic rates.
-				float scaledValue = (abs(normalizedValue) * AXIS_SCALE) + AXIS_OFFSET;
-
-				// Calculate and reset discrete input slots.
-				int negKeyID = (KEY_OFFSET_GAMEPAD + GAMEPAD_BUTTON_COUNT) + (axis * 2);
-				int posKeyID = (KEY_OFFSET_GAMEPAD + GAMEPAD_BUTTON_COUNT) + (axis * 2) + 1;
-				KeyMap[negKeyID] = (normalizedValue > 0) ? abs(normalizedValue) : 0.0f;
-				KeyMap[posKeyID] = (normalizedValue < 0) ? abs(normalizedValue) : 0.0f;
-
-				// Determine discrete input registering based on analog value.
-				int usedKeyID = (normalizedValue > 0) ? negKeyID : posKeyID;
-
-				// Register analog input in certain direction.
-				// If axis is bound as directional controls, register axis as directional input.
-				// Otherwise, register as camera movement input (for future).
-				// NOTE: `abs()` operations are needed to avoid issues with inverted axes on different controllers.
-
-				if (g_Bindings.GetBoundKeyID(BindingProfileID::Custom, In::Forward) == usedKeyID)
-				{
-					AxisMap[AxisID::Move].y = abs(scaledValue);
-				}
-				else if (g_Bindings.GetBoundKeyID(BindingProfileID::Custom, In::Back) == usedKeyID)
-				{
-					AxisMap[AxisID::Move].y = -abs(scaledValue);
-				}
-				else if (g_Bindings.GetBoundKeyID(BindingProfileID::Custom, In::Left)  == usedKeyID)
-				{
-					AxisMap[AxisID::Move].x = -abs(scaledValue);
-				}
-				else if (g_Bindings.GetBoundKeyID(BindingProfileID::Custom, In::Right) == usedKeyID)
-				{
-					AxisMap[AxisID::Move].x = abs(scaledValue);
-				}
-				else if (!TestBoundKey(usedKeyID))
-				{
-					if ((axis % 2) == 0)
-					{
-						AxisMap[AxisID::Camera].y = normalizedValue;
-					}
-					else
-					{
-						AxisMap[AxisID::Camera].x = normalizedValue;
-					}
-				}
+				AxisMap[AxisID::Move].y = std::abs(scaledValue);
 			}
-
-			// Poll POVs.
-			// NOTE: Controllers usually have one, but scan all just in case.
-			for (int pov = 0; pov < GAMEPAD_POV_AXIS_COUNT; pov++)
+			else if (g_Bindings.GetBoundKeyID(BindingProfileID::Custom, In::Back) == usedKeyID)
 			{
-				if (state.mPOV[pov].direction == OIS::Pov::Centered)
-					continue;
-
-				// Register multiple directional keypresses mapped to analog axes.
-				int baseKeyID = (KEY_OFFSET_GAMEPAD + GAMEPAD_BUTTON_COUNT) + (GAMEPAD_AXIS_COUNT * 2);
-				for (int pass = 0; pass < GAMEPAD_POV_AXIS_COUNT; pass++)
-				{
-					int keyID = (KEY_OFFSET_GAMEPAD + GAMEPAD_BUTTON_COUNT) + (GAMEPAD_AXIS_COUNT * 2);
-
-					switch (pass)
-					{
-					// D-Pad Up
-					case 0:
-						if ((state.mPOV[pov].direction & OIS::Pov::North) == 0)
-							continue;
-						break;
-
-					// D-Pad Down
-					case 1:
-						if ((state.mPOV[pov].direction & OIS::Pov::South) == 0)
-							continue;
-						break;
-
-					// D-Pad Left
-					case 2:
-						if ((state.mPOV[pov].direction & OIS::Pov::West) == 0)
-							continue;
-						break;
-
-					// D-Pad Right
-					case 3:
-						if ((state.mPOV[pov].direction & OIS::Pov::East) == 0)
-							continue;
-						break;
-					}
-
-					keyID += pass;
-					KeyMap[keyID] = 1.0f;
-					SetDiscreteAxisValues(keyID);
-				}
+				AxisMap[AxisID::Move].y = -std::abs(scaledValue);
+			}
+			else if (g_Bindings.GetBoundKeyID(BindingProfileID::Custom, In::Left) == usedKeyID)
+			{
+				AxisMap[AxisID::Move].x = -std::abs(scaledValue);
+			}
+			else if (g_Bindings.GetBoundKeyID(BindingProfileID::Custom, In::Right) == usedKeyID)
+			{
+				AxisMap[AxisID::Move].x = std::abs(scaledValue);
+			}
+			else if (!TestBoundKey(usedKeyID))
+			{
+				// Se non è usato come movimento, lo uso come camera
+				if ((axis % 2) == 0)
+					AxisMap[AxisID::Camera].y = normalizedValue;
+				else
+					AxisMap[AxisID::Camera].x = normalizedValue;
 			}
 		}
-		catch (OIS::Exception& ex)
+
+		// D-Pad: mappato su 4 "tasti" come prima coi POV
+		int baseKeyID = (KEY_OFFSET_GAMEPAD + GAMEPAD_BUTTON_COUNT) + (GAMEPAD_AXIS_COUNT * 2);
+
+		if (SDL_GetGamepadButton(SdlGamepad, SDL_GAMEPAD_BUTTON_DPAD_UP))
 		{
-			TENLog("Unable to poll game controller input: " + std::string(ex.eText), LogLevel::Warning);
+			int keyID = baseKeyID + 0;
+			KeyMap[keyID] = 1.0f;
+			SetDiscreteAxisValues(keyID);
+		}
+		if (SDL_GetGamepadButton(SdlGamepad, SDL_GAMEPAD_BUTTON_DPAD_DOWN))
+		{
+			int keyID = baseKeyID + 1;
+			KeyMap[keyID] = 1.0f;
+			SetDiscreteAxisValues(keyID);
+		}
+		if (SDL_GetGamepadButton(SdlGamepad, SDL_GAMEPAD_BUTTON_DPAD_LEFT))
+		{
+			int keyID = baseKeyID + 2;
+			KeyMap[keyID] = 1.0f;
+			SetDiscreteAxisValues(keyID);
+		}
+		if (SDL_GetGamepadButton(SdlGamepad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT))
+		{
+			int keyID = baseKeyID + 3;
+			KeyMap[keyID] = 1.0f;
+			SetDiscreteAxisValues(keyID);
 		}
 	}
+
 
 	static float Key(ActionID actionID)
 	{
@@ -579,44 +524,62 @@ namespace TEN::Input
 	{
 		// Save screenshot.
 		static bool dbScreenshot = true;
-		if ((KeyMap[OIS::KC_SYSRQ] || KeyMap[OIS::KC_F12]) && dbScreenshot)
+		if ((KeyMap[SDL_SCANCODE_PRINTSCREEN] || KeyMap[SDL_SCANCODE_F12]) && dbScreenshot)
 			g_Renderer.SaveScreenshot();
-		dbScreenshot = !(KeyMap[OIS::KC_SYSRQ] || KeyMap[OIS::KC_F12]);
+		dbScreenshot = !(KeyMap[SDL_SCANCODE_PRINTSCREEN] || KeyMap[SDL_SCANCODE_F12]);
 
-		// Toggle fullscreen.
+		// Toggle fullscreen (Alt+Enter)
 		static bool dbFullscreen = true;
-		if ((KeyMap[OIS::KC_LMENU] || KeyMap[OIS::KC_RMENU]) && KeyMap[OIS::KC_RETURN] && dbFullscreen)
+		bool altDown = KeyMap[SDL_SCANCODE_LALT] || KeyMap[SDL_SCANCODE_RALT];
+		if (altDown && KeyMap[SDL_SCANCODE_RETURN] && dbFullscreen)
 		{
 			g_Configuration.EnableWindowedMode = !g_Configuration.EnableWindowedMode;
 			SaveConfiguration();
 			g_Renderer.ToggleFullScreen();
 		}
-		dbFullscreen = !((KeyMap[OIS::KC_LMENU] || KeyMap[OIS::KC_RMENU]) && KeyMap[OIS::KC_RETURN]);
+		dbFullscreen = !(altDown && KeyMap[SDL_SCANCODE_RETURN]);
 
 		if (!DebugMode)
 			return;
 
 		// Switch debug page.
 		static bool dbDebugPage = true;
-		if ((KeyMap[OIS::KC_F10] || KeyMap[OIS::KC_F11]) && dbDebugPage)
-			g_Renderer.SwitchDebugPage(KeyMap[OIS::KC_F10]);
-		dbDebugPage = !(KeyMap[OIS::KC_F10] || KeyMap[OIS::KC_F11]);
+		if ((KeyMap[SDL_SCANCODE_F10] || KeyMap[SDL_SCANCODE_F11]) && dbDebugPage)
+			g_Renderer.SwitchDebugPage(KeyMap[SDL_SCANCODE_F10]);
+		dbDebugPage = !(KeyMap[SDL_SCANCODE_F10] || KeyMap[SDL_SCANCODE_F11]);
 
 		// Reload shaders.
 		static bool dbReloadShaders = true;
-		if (KeyMap[OIS::KC_F9] && dbReloadShaders)
+		if (KeyMap[SDL_SCANCODE_F9] && dbReloadShaders)
 			g_Renderer.ReloadShaders();
-		dbReloadShaders = !KeyMap[OIS::KC_F9];
+		dbReloadShaders = !KeyMap[SDL_SCANCODE_F9];
+	}
+
+
+	void Rumble(float power, float delaySec, RumbleMode mode)
+	{
+		if (!g_Configuration.EnableRumble || !SdlGamepad || !SdlHasRumble)
+			return;
+
+		power = std::clamp(power, 0.0f, 1.0f);
+
+		if (power == 0.0f || RumbleInfo.Power)
+			return;
+
+		RumbleInfo.Mode = mode;
+		RumbleInfo.FadeSpeed = power / (delaySec * FPS);
+		RumbleInfo.Power = power + RumbleInfo.FadeSpeed;
+		RumbleInfo.LastPower = RumbleInfo.Power;
 	}
 
 	static void UpdateRumble()
 	{
-		if (!OisRumble || !OisEffect || !RumbleInfo.Power)
+		if (!SdlGamepad || !SdlHasRumble || !RumbleInfo.Power)
 			return;
 
 		RumbleInfo.Power -= RumbleInfo.FadeSpeed;
 
-		// Don't update effect too frequently if its value hasn't changed much.
+		// Come prima: evitiamo update troppo frequenti
 		if (RumbleInfo.Power >= 0.2f && (RumbleInfo.LastPower - RumbleInfo.Power) < 0.1f)
 			return;
 
@@ -626,31 +589,24 @@ namespace TEN::Input
 			return;
 		}
 
-		try
+		float power = std::clamp(RumbleInfo.Power, 0.0f, 1.0f);
+
+		Uint16 left = 0;
+		Uint16 right = 0;
+		switch (RumbleInfo.Mode)
 		{
-			auto& force = *dynamic_cast<OIS::ConstantEffect*>(OisEffect->getForceEffect());
-			force.level = RumbleInfo.Power * 10000;
-
-			switch (RumbleInfo.Mode)
-			{
-			case RumbleMode::Left:
-				OisEffect->direction = OIS::Effect::EDirection::West;
-				break;
-
-			case RumbleMode::Right:
-				OisEffect->direction = OIS::Effect::EDirection::East;
-				break;
-
-			case RumbleMode::Both:
-				OisEffect->direction = OIS::Effect::EDirection::North;
-				break;
-			}
-
-			OisRumble->upload(OisEffect);
+		case RumbleMode::Left:  left = (Uint16)(power * 0xFFFF); break;
+		case RumbleMode::Right: right = (Uint16)(power * 0xFFFF); break;
+		case RumbleMode::Both:  left = right = (Uint16)(power * 0xFFFF); break;
 		}
-		catch (OIS::Exception& ex)
+
+		// durata ~1 frame
+		Uint32 durationMs = 16;
+
+		if (!SDL_RumbleGamepad(SdlGamepad, left, right, durationMs))
 		{
-			TENLog("Error updating vibration effect: " + std::string(ex.eText), LogLevel::Error);
+			TENLog(std::string("Error updating vibration effect: ") + SDL_GetError(), LogLevel::Error);
+			SdlHasRumble = false; // evito spam se fallisce sempre
 		}
 
 		RumbleInfo.LastPower = RumbleInfo.Power;
@@ -691,34 +647,10 @@ namespace TEN::Input
 			queue = ActionQueueState::None;
 	}
 
-	void Rumble(float power, float delaySec, RumbleMode mode)
-	{
-		if (!g_Configuration.EnableRumble)
-			return;
-
-		power = std::clamp(power, 0.0f, 1.0f);
-
-		if (power == 0.0f || RumbleInfo.Power)
-			return;
-
-		RumbleInfo.FadeSpeed = power / (delaySec * FPS);
-		RumbleInfo.Power = power + RumbleInfo.FadeSpeed;
-		RumbleInfo.LastPower = RumbleInfo.Power;
-	}
-
 	void StopRumble()
 	{
-		if (!OisRumble || !OisEffect)
-			return;
-
-		try
-		{
-			OisRumble->remove(OisEffect);
-		}
-		catch (OIS::Exception& ex)
-		{
-			TENLog("Error when stopping vibration effect: " + std::string(ex.eText), LogLevel::Error);
-		}
+		if (SdlGamepad && SdlHasRumble)
+			SDL_RumbleGamepad(SdlGamepad, 0, 0, 0);
 
 		RumbleInfo = {};
 	}
@@ -736,7 +668,7 @@ namespace TEN::Input
 
 	bool ApplyDefaultXInputBindings()
 	{
-		if (!OisGamepad)
+		if (!SdlGamepad)
 			return false;
 
 		for (int i = 0; i < (int)ActionID::Count; i++)
@@ -753,32 +685,32 @@ namespace TEN::Input
 			}
 		}
 
-		auto vendor = ToLower(OisGamepad->vendor());
-		if (vendor.find("xbox") != std::string::npos || vendor.find("xinput") != std::string::npos)
+		auto type = SDL_GetGamepadType(SdlGamepad);
+		if (type == SDL_GAMEPAD_TYPE_XBOXONE ||
+			type == SDL_GAMEPAD_TYPE_XBOX360 /* ||
+			type == SDL_GAMEPAD_TYPE_XBOXONE*/)
 		{
 			ApplyBindings(DEFAULT_GAMEPAD_BINDING_PROFILE);
 			g_Configuration.Bindings = g_Bindings.GetBindingProfile(BindingProfileID::Custom);
-
-			// Additionally enable rumble and thumbstick camera.
 			g_Configuration.EnableRumble = true;
 			g_Configuration.EnableThumbstickCamera = true;
-
 			return true;
 		}
-		else
-		{
-			return false;
-		}
+		return false;
 	}
 
 	Vector2 GetMouse2DPosition()
 	{
-		const auto& state = OisMouse->getMouseState();
+		float x = 0, y = 0;
+		SDL_GetMouseState(&x, &y);
 
-		auto areaRes = Vector2(state.width, state.height);
-		auto areaPos = Vector2(state.X.abs, state.Y.abs);
-		return (DISPLAY_SPACE_RES * (areaPos / areaRes));
+		auto areaRes = g_Renderer.GetScreenResolution();
+		auto areaResFloat = Vector2(areaRes.x, areaRes.y);
+		auto areaPos = Vector2((float)x, (float)y);
+
+		return (DISPLAY_SPACE_RES * (areaPos / areaResFloat));
 	}
+
 
 	void ClearAction(ActionID actionID)
 	{
