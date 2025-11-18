@@ -489,10 +489,9 @@ namespace TEN::Input
 		}
 	}
 
-
 	static float Key(ActionID actionID)
 	{
-		int keyID = OIS::KC_UNASSIGNED;
+		int keyID = KEY_UNASSIGNED;
 		for (int i = (int)BindingProfileID::Count - 1; i >= 0; i--)
 		{
 			auto profileID = (BindingProfileID)i;
@@ -678,7 +677,7 @@ namespace TEN::Input
 			int defaultKeyID = g_Bindings.GetBoundKeyID(BindingProfileID::Default, actionID);
 			int userKeyID = g_Bindings.GetBoundKeyID(BindingProfileID::Custom, actionID);
 
-			if (userKeyID != OIS::KC_UNASSIGNED &&
+			if (userKeyID != KEY_UNASSIGNED &&
 				userKeyID != defaultKeyID)
 			{
 				return false;

@@ -187,7 +187,7 @@ bool LoadConfiguration()
 
 	if (!foundInput)
 		g_Configuration.Bindings = g_Bindings.GetBindingProfile(BindingProfileID::Default);
-
+		
 	g_Configuration.EnableSound = g_Configuration.SoundDevice > 0;
 
 	SetVolumeTracks(g_Configuration.MusicVolume);

@@ -1,6 +1,6 @@
 #include "framework.h"
 #include "Specific/Input/Bindings.h"
-
+#include "Specific/Input/OIS_Keys.h"
 #include "Specific/Input/InputAction.h"
 #include "Specific/Input/Keys.h"
 #include <SDL3/SDL.h>
@@ -267,6 +267,136 @@ namespace TEN::Input
 		{
 			auto actionID = (ActionID)i;
 			_conflicts.insert({ actionID, false });
+		}
+	}
+
+	int BindingManager::MigrateOISKeyToSDL(int oldKey)
+	{
+		using KC = OIS::KeyCode;
+
+		switch (oldKey)
+		{
+			// --- numeri ---
+		case KC::KC_0:         return SDL_SCANCODE_0;
+		case KC::KC_1:         return SDL_SCANCODE_1;
+		case KC::KC_2:         return SDL_SCANCODE_2;
+		case KC::KC_3:         return SDL_SCANCODE_3;
+		case KC::KC_4:         return SDL_SCANCODE_4;
+		case KC::KC_5:         return SDL_SCANCODE_5;
+		case KC::KC_6:         return SDL_SCANCODE_6;
+		case KC::KC_7:         return SDL_SCANCODE_7;
+		case KC::KC_8:         return SDL_SCANCODE_8;
+		case KC::KC_9:         return SDL_SCANCODE_9;
+
+			// --- lettere ---
+		case KC::KC_A:         return SDL_SCANCODE_A;
+		case KC::KC_B:         return SDL_SCANCODE_B;
+		case KC::KC_C:         return SDL_SCANCODE_C;
+		case KC::KC_D:         return SDL_SCANCODE_D;
+		case KC::KC_E:         return SDL_SCANCODE_E;
+		case KC::KC_F:         return SDL_SCANCODE_F;
+		case KC::KC_G:         return SDL_SCANCODE_G;
+		case KC::KC_H:         return SDL_SCANCODE_H;
+		case KC::KC_I:         return SDL_SCANCODE_I;
+		case KC::KC_J:         return SDL_SCANCODE_J;
+		case KC::KC_K:         return SDL_SCANCODE_K;
+		case KC::KC_L:         return SDL_SCANCODE_L;
+		case KC::KC_M:         return SDL_SCANCODE_M;
+		case KC::KC_N:         return SDL_SCANCODE_N;
+		case KC::KC_O:         return SDL_SCANCODE_O;
+		case KC::KC_P:         return SDL_SCANCODE_P;
+		case KC::KC_Q:         return SDL_SCANCODE_Q;
+		case KC::KC_R:         return SDL_SCANCODE_R;
+		case KC::KC_S:         return SDL_SCANCODE_S;
+		case KC::KC_T:         return SDL_SCANCODE_T;
+		case KC::KC_U:         return SDL_SCANCODE_U;
+		case KC::KC_V:         return SDL_SCANCODE_V;
+		case KC::KC_W:         return SDL_SCANCODE_W;
+		case KC::KC_X:         return SDL_SCANCODE_X;
+		case KC::KC_Y:         return SDL_SCANCODE_Y;
+		case KC::KC_Z:         return SDL_SCANCODE_Z;
+
+			// --- simboli / tasti vari ---
+		case KC::KC_MINUS:     return SDL_SCANCODE_MINUS;
+		case KC::KC_EQUALS:    return SDL_SCANCODE_EQUALS;
+		case KC::KC_LBRACKET:  return SDL_SCANCODE_LEFTBRACKET;
+		case KC::KC_RBRACKET:  return SDL_SCANCODE_RIGHTBRACKET;
+		case KC::KC_SEMICOLON: return SDL_SCANCODE_SEMICOLON;
+		case KC::KC_APOSTROPHE:return SDL_SCANCODE_APOSTROPHE;
+		case KC::KC_GRAVE:     return SDL_SCANCODE_GRAVE;
+		case KC::KC_BACKSLASH: return SDL_SCANCODE_BACKSLASH;
+		case KC::KC_COMMA:     return SDL_SCANCODE_COMMA;
+		case KC::KC_PERIOD:    return SDL_SCANCODE_PERIOD;
+		case KC::KC_SLASH:     return SDL_SCANCODE_SLASH;
+		case KC::KC_OEM_102:   return SDL_SCANCODE_NONUSBACKSLASH;
+
+			// --- controllo / modificatori ---
+		case KC::KC_ESCAPE:    return SDL_SCANCODE_ESCAPE;
+		case KC::KC_TAB:       return SDL_SCANCODE_TAB;
+		case KC::KC_BACK:      return SDL_SCANCODE_BACKSPACE;
+		case KC::KC_RETURN:    return SDL_SCANCODE_RETURN;
+
+		case KC::KC_LSHIFT:    return SDL_SCANCODE_LSHIFT;
+		case KC::KC_RSHIFT:    return SDL_SCANCODE_RSHIFT;
+		case KC::KC_LCONTROL:  return SDL_SCANCODE_LCTRL;
+		case KC::KC_RCONTROL:  return SDL_SCANCODE_RCTRL;
+		case KC::KC_LMENU:     return SDL_SCANCODE_LALT;
+		case KC::KC_RMENU:     return SDL_SCANCODE_RALT;
+
+		case KC::KC_SPACE:     return SDL_SCANCODE_SPACE;
+		case KC::KC_CAPITAL:   return SDL_SCANCODE_CAPSLOCK;
+
+			// --- F-keys ---
+		case KC::KC_F1:        return SDL_SCANCODE_F1;
+		case KC::KC_F2:        return SDL_SCANCODE_F2;
+		case KC::KC_F3:        return SDL_SCANCODE_F3;
+		case KC::KC_F4:        return SDL_SCANCODE_F4;
+		case KC::KC_F5:        return SDL_SCANCODE_F5;
+		case KC::KC_F6:        return SDL_SCANCODE_F6;
+		case KC::KC_F7:        return SDL_SCANCODE_F7;
+		case KC::KC_F8:        return SDL_SCANCODE_F8;
+		case KC::KC_F9:        return SDL_SCANCODE_F9;
+		case KC::KC_F10:       return SDL_SCANCODE_F10;
+		case KC::KC_F11:       return SDL_SCANCODE_F11;
+		case KC::KC_F12:       return SDL_SCANCODE_F12;
+
+			// --- navigazione ---
+		case KC::KC_HOME:      return SDL_SCANCODE_HOME;
+		case KC::KC_END:       return SDL_SCANCODE_END;
+		case KC::KC_PGUP:      return SDL_SCANCODE_PAGEUP;
+		case KC::KC_PGDOWN:    return SDL_SCANCODE_PAGEDOWN;
+		case KC::KC_INSERT:    return SDL_SCANCODE_INSERT;
+		case KC::KC_DELETE:    return SDL_SCANCODE_DELETE;
+
+		case KC::KC_LEFT:      return SDL_SCANCODE_LEFT;
+		case KC::KC_RIGHT:     return SDL_SCANCODE_RIGHT;
+		case KC::KC_UP:        return SDL_SCANCODE_UP;
+		case KC::KC_DOWN:      return SDL_SCANCODE_DOWN;
+
+			// --- tastierino numerico ---
+		case KC::KC_NUMLOCK:   return SDL_SCANCODE_NUMLOCKCLEAR;
+		case KC::KC_SCROLL:    return SDL_SCANCODE_SCROLLLOCK;
+
+		case KC::KC_NUMPAD0:   return SDL_SCANCODE_KP_0;
+		case KC::KC_NUMPAD1:   return SDL_SCANCODE_KP_1;
+		case KC::KC_NUMPAD2:   return SDL_SCANCODE_KP_2;
+		case KC::KC_NUMPAD3:   return SDL_SCANCODE_KP_3;
+		case KC::KC_NUMPAD4:   return SDL_SCANCODE_KP_4;
+		case KC::KC_NUMPAD5:   return SDL_SCANCODE_KP_5;
+		case KC::KC_NUMPAD6:   return SDL_SCANCODE_KP_6;
+		case KC::KC_NUMPAD7:   return SDL_SCANCODE_KP_7;
+		case KC::KC_NUMPAD8:   return SDL_SCANCODE_KP_8;
+		case KC::KC_NUMPAD9:   return SDL_SCANCODE_KP_9;
+
+		case KC::KC_ADD:       return SDL_SCANCODE_KP_PLUS;
+		case KC::KC_SUBTRACT:  return SDL_SCANCODE_KP_MINUS;
+		case KC::KC_MULTIPLY:  return SDL_SCANCODE_KP_MULTIPLY;
+		case KC::KC_DIVIDE:    return SDL_SCANCODE_KP_DIVIDE;
+		case KC::KC_DECIMAL:   return SDL_SCANCODE_KP_PERIOD;
+		case KC::KC_NUMPADENTER:return SDL_SCANCODE_KP_ENTER;
+
+		default:
+			return KEY_UNASSIGNED;
 		}
 	}
 }

@@ -53,6 +53,7 @@ struct GameConfiguration
 	bool EnableThumbstickCamera			= false;
 
 	// Input
+	int					  InputBindingsVersion = 0;
 	int					  MouseSensitivity		= DEFAULT_MOUSE_SENSITIVITY;
 	MenuOptionLoopingMode MenuOptionLoopingMode = MenuOptionLoopingMode::SaveLoadOnly;
 	BindingProfile		  Bindings				= {};

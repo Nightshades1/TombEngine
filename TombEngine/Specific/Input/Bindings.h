@@ -51,6 +51,7 @@ namespace TEN::Input
 		void SetBindingProfile(BindingProfileID profileID, const BindingProfile& profile);
 		void SetDefaultBindingProfile(BindingProfileID profileID);
 		void SetConflict(ActionID actionID, bool value);
+		int MigrateOISKeyToSDL(int oldKey);
 
 		// Inquirers
 
